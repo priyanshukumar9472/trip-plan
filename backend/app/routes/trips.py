@@ -70,20 +70,29 @@ def get_recommendations():
     """
     Intelligent Destination Recommendation Engine.
     Analyzes budget, origin, group size, duration, and preferences.
+    Distinguishes total group budget vs per-person budget.
     """
     data = request.get_json(silent=True) or {}
     start_location = (data.get("start_location") or "Delhi").strip()
     try:
-        total_budget = float(data.get("total_budget") or 20000)
+        budget_type = (data.get("budget_type") or "total").strip().lower()
+        entered_budget = float(data.get("budget") or data.get("total_budget") or 20000)
         num_travelers = max(int(data.get("num_travelers") or 2), 1)
         num_days = max(int(data.get("num_days") or 3), 1)
+
+        if budget_type == "per_person":
+            total_budget = entered_budget * num_travelers
+            max_spending_per_person = entered_budget
+        else:
+            total_budget = entered_budget
+            max_spending_per_person = entered_budget / num_travelers
     except (ValueError, TypeError):
         return error_response("Invalid numeric values for budget, travelers, or days.", 400)
 
     travel_pref = (data.get("travel_preference") or "Nature").strip()
     travel_mode = (data.get("travel_mode") or "Train").strip()
     accommodation_pref = (data.get("accommodation_preference") or "Standard").strip()
-    query = (data.get("destination_query") or "").strip()
+    query = (data.get("destination_query") or data.get("destination_city") or data.get("destination") or "").strip()
 
     ranked = recommend_destinations(
         start_location=start_location,
@@ -93,10 +102,22 @@ def get_recommendations():
         travel_preference=travel_pref,
         travel_mode=travel_mode,
         accommodation_pref=accommodation_pref,
+        max_spending_per_person=max_spending_per_person,
         specific_destination_query=query,
     )
 
-    return success_response(data={"recommendations": ranked})
+    return success_response(data={
+        "recommendations": ranked,
+        "query_metadata": {
+            "start_location": start_location,
+            "budget_type": budget_type,
+            "entered_budget": entered_budget,
+            "total_budget": total_budget,
+            "per_person_budget": max_spending_per_person,
+            "num_travelers": num_travelers,
+            "num_days": num_days,
+        }
+    })
 
 
 @trips_bp.route("/compare", methods=["POST"])
@@ -155,11 +176,15 @@ def create_trip():
 
     try:
         num_travelers = max(int(data.get("num_travelers") or 1), 1)
-        budget_total = parse_decimal(data.get("budget_total", "20000"), field_name="budget_total")
+        budget_type = (data.get("budget_type") or "total").strip().lower()
+        if budget_type == "per_person" and data.get("budget_per_person"):
+            budget_per_person = parse_decimal(data.get("budget_per_person"), field_name="budget_per_person")
+            budget_total = (budget_per_person * Decimal(num_travelers)).quantize(Decimal("0.01"))
+        else:
+            budget_total = parse_decimal(data.get("budget_total", "20000"), field_name="budget_total")
+            budget_per_person = (budget_total / Decimal(num_travelers)).quantize(Decimal("0.01"))
     except ValueError as exc:
         return error_response(str(exc), 400)
-
-    budget_per_person = (budget_total / Decimal(num_travelers)).quantize(Decimal("0.01"))
     travel_pref = (data.get("travel_preference") or "Nature").strip()
     travel_mode = (data.get("travel_mode") or "Train").strip()
     accom_pref = (data.get("accommodation_preference") or "Standard").strip()

@@ -44,7 +44,7 @@ def test_estimate_transport_cost():
 def test_recommend_destinations_budget_fit():
     recs = recommend_destinations(
         start_location="Delhi",
-        total_budget=25000,
+        total_budget=45000,
         num_travelers=3,
         num_days=4,
         travel_preference="Mountains",
@@ -52,8 +52,9 @@ def test_recommend_destinations_budget_fit():
         accommodation_pref="Standard",
     )
     assert len(recs) >= 3
-    # Top recommendation should have high score
+    # Top recommendation should have high score and fit within budget
     assert recs[0]["recommendation_score"] > 60
+    assert recs[0]["budget_details"]["is_within_budget"] is True
     assert "destination" in recs[0]
     assert "budget_details" in recs[0]
     assert recs[0]["budget_details"]["total_estimated_cost"] > 0
@@ -119,7 +120,7 @@ def test_trip_creation_and_smartsplit_bridge(client):
     assert detail_resp.status_code == 200
     details = detail_resp.get_json()["data"]["trip"]
 
-    assert len(details["budgets"]) == 8  # 8 comprehensive budget categories
+    assert len(details["budgets"]) == 5  # 5 distinct expense categories as per requirement
     assert len(details["itineraries"]) == 4  # 4 days itinerary
     assert details["savings"] is not None  # Future trip savings plan initialized
 
@@ -220,5 +221,5 @@ def test_budget_planning_calculations_and_remaining_headroom():
     assert budget_calc["total_budget"] == 20000.0
     assert budget_calc["total_estimated_cost"] > 0
     assert budget_calc["remaining_budget"] == round(20000.0 - budget_calc["total_estimated_cost"], 2)
-    assert len(budget_calc["categories"]) == 8  # Transport, Accomm, Food, Transit, Sightseeing, Activities, Shopping, Emergency Reserve
+    assert len(budget_calc["categories"]) == 5  # Transport, Accommodation, Food, Activities, Miscellaneous
 

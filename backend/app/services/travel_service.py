@@ -36,6 +36,31 @@ ORIGIN_COORDINATES = {
 # Verified real destination catalog with real geographic coordinates, real attractions, and verified price benchmarks
 DESTINATIONS_CATALOG = [
     {
+        "id": "dehradun",
+        "name": "Dehradun",
+        "state_country": "Uttarakhand, India",
+        "category": "Nature",
+        "sub_categories": ["Nature", "Mountains", "Historical places"],
+        "latitude": 30.3165,
+        "longitude": 78.0322,
+        "description": "Picturesque Doon Valley nestled between the Himalayas and the Shivaliks, famous for Robber's Cave, Sahastradhara mineral springs, and colonial architecture.",
+        "best_time_to_visit": "Throughout the year (March to June & September to November)",
+        "ideal_days": 2,
+        "daily_rates": {
+            "budget": {"accommodation": 800, "food": 350, "local_transit": 150, "activities": 150},
+            "standard": {"accommodation": 2000, "food": 750, "local_transit": 350, "activities": 400},
+            "premium": {"accommodation": 5000, "food": 1600, "local_transit": 800, "activities": 900},
+        },
+        "popular_attractions": [
+            {"name": "Robber's Cave (Guchhupani)", "lat": 30.3755, "lng": 78.0601, "fee": 35, "slot": "morning"},
+            {"name": "Sahastradhara Sulphur Springs", "lat": 30.3872, "lng": 78.1316, "fee": 0, "slot": "afternoon"},
+            {"name": "Forest Research Institute (FRI)", "lat": 30.3429, "lng": 77.9996, "fee": 50, "slot": "morning"},
+            {"name": "Tapkeshwar Mahadev Temple", "lat": 30.3547, "lng": 78.0189, "fee": 0, "slot": "afternoon"},
+            {"name": "Paltan Bazaar & Clock Tower", "lat": 30.3244, "lng": 78.0418, "fee": 0, "slot": "evening"},
+        ],
+        "image_url": "https://images.unsplash.com/photo-1596178065887-1198b6148b2b?auto=format&fit=crop&w=800&q=80",
+    },
+    {
         "id": "manali",
         "name": "Manali",
         "state_country": "Himachal Pradesh, India",
@@ -317,6 +342,8 @@ DESTINATIONS_CATALOG = [
 
 def haversine_distance_km(lat1, lon1, lat2, lon2):
     """Calculate the great circle distance between two points on the earth in km."""
+    if abs(lat1 - lat2) < 0.0005 and abs(lon1 - lon2) < 0.0005:
+        return 0.0
     R = 6371.0  # Earth radius in kilometers
     dlat = math.radians(lat2 - lat1)
     dlon = math.radians(lon2 - lon1)
@@ -327,57 +354,80 @@ def haversine_distance_km(lat1, lon1, lat2, lon2):
         * math.sin(dlon / 2) ** 2
     )
     c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-    return round(R * c, 1)
+    dist = round(R * c, 1)
+    return 0.0 if dist < 0.5 else dist
 
 
 def get_origin_coordinates(start_location):
-    """Normalize origin city and resolve coordinates."""
+    """Normalize origin city and resolve coordinates from origin hubs or destination catalog."""
     clean = (start_location or "").strip().lower()
     for key, coords in ORIGIN_COORDINATES.items():
-        if key in clean or clean in key:
+        if key == clean or key in clean or clean in key:
             return coords
-    # Default fallback to Delhi coordinates if unknown
+    for d in DESTINATIONS_CATALOG:
+        if d["name"].lower() == clean or d["name"].lower() in clean or clean in d["name"].lower():
+            return (d["latitude"], d["longitude"])
+    # Default fallback to Delhi coordinates if completely unknown
     return (28.6139, 77.2090)
 
 
 def estimate_transport_cost(distance_km, travel_mode, num_travelers):
     """
     Calculate transportation cost based on verified transport benchmarks.
-    Never invents live prices; uses transparent per-km baseline rates.
+    If distance is zero (same starting point and destination), intercity transit is 0.
     """
     mode = (travel_mode or "Train").strip().lower()
-    dist = max(distance_km, 50)
+    dist = float(distance_km or 0)
 
-    # Per person two-way (round-trip) estimate
+    # Intra-city / local trip: distance is 0 km, no intercity transport needed
+    if dist <= 0.5:
+        return {
+            "travel_mode": mode.capitalize(),
+            "roundtrip_distance_km": 0.0,
+            "total_transport_cost": 0.0,
+            "per_person_transport": 0.0,
+            "estimated_travel_time_hours": 0.0,
+            "is_local_trip": True,
+        }
+
+    # Inter-city transport rates (roundtrip)
     if mode == "train":
-        # Sleeper / 3AC blend (~₹1.20/km roundtrip with booking baseline)
-        per_person = max(dist * 2 * 0.95, 350)
-        total = per_person * num_travelers
-        travel_time_hours = round(dist / 55, 1)
+        # Sleeper / 3AC blend (~₹0.95/km roundtrip, minimum ₹60 for short-distance local passenger/express)
+        per_person = max(round(dist * 2 * 0.95, 2), 60.0)
+        total = round(per_person * num_travelers, 2)
+        travel_time_hours = max(round(dist / 55, 1), 0.5)
     elif mode == "bus":
-        # AC Volvo/sleeper bus (~₹1.50/km roundtrip)
-        per_person = max(dist * 2 * 1.30, 450)
-        total = per_person * num_travelers
-        travel_time_hours = round(dist / 45, 1)
+        # AC Volvo / Ordinary bus (~₹1.30/km roundtrip, minimum ₹80)
+        per_person = max(round(dist * 2 * 1.30, 2), 80.0)
+        total = round(per_person * num_travelers, 2)
+        travel_time_hours = max(round(dist / 45, 1), 0.5)
     elif mode == "car":
-        # Fuel + toll split across travelers (~₹12/km roundtrip)
-        total = max(dist * 2 * 11.5 + 800, 2500)
-        per_person = total / num_travelers
-        travel_time_hours = round(dist / 60, 1)
+        # Fuel + toll split across travelers (~₹11.50/km roundtrip + realistic toll)
+        toll = 200.0 if dist > 80 else 50.0
+        total = max(round(dist * 2 * 11.5 + toll, 2), 400.0)
+        per_person = round(total / num_travelers, 2)
+        travel_time_hours = max(round(dist / 60, 1), 0.5)
     elif mode == "bike":
-        # Solo or pair bike fuel & maintenance (~₹3.50/km roundtrip)
-        total = max(dist * 2 * 3.50, 1200) * math.ceil(num_travelers / 2)
-        per_person = total / num_travelers
-        travel_time_hours = round(dist / 45, 1)
+        # 1 motorcycle per 2 travelers (~₹3.50/km roundtrip)
+        bikes_count = math.ceil(num_travelers / 2)
+        total = max(round(dist * 2 * 3.50, 2), 150.0) * bikes_count
+        per_person = round(total / num_travelers, 2)
+        travel_time_hours = max(round(dist / 45, 1), 0.5)
     elif mode == "flight":
-        # Airline benchmark: base fare + distance scaling
-        per_person = max(3200 + (dist * 3.8), 4500)
-        total = per_person * num_travelers
-        travel_time_hours = round(dist / 600 + 2.5, 1)
+        if dist < 150:
+            # Flights not practical for <150 km; benchmark express cab instead
+            total = max(round(dist * 2 * 14.0 + 300, 2), 800.0)
+            per_person = round(total / num_travelers, 2)
+            travel_time_hours = round(dist / 50, 1)
+        else:
+            # Airline benchmark: base fare + distance scaling
+            per_person = max(round(2800 + (dist * 3.5), 2), 3800.0)
+            total = round(per_person * num_travelers, 2)
+            travel_time_hours = round(dist / 600 + 2.0, 1)
     else:
-        per_person = max(dist * 2 * 1.1, 400)
-        total = per_person * num_travelers
-        travel_time_hours = round(dist / 50, 1)
+        per_person = max(round(dist * 2 * 1.1, 2), 70.0)
+        total = round(per_person * num_travelers, 2)
+        travel_time_hours = max(round(dist / 50, 1), 0.5)
 
     return {
         "travel_mode": mode.capitalize(),
@@ -385,6 +435,7 @@ def estimate_transport_cost(distance_km, travel_mode, num_travelers):
         "total_transport_cost": round(total, 2),
         "per_person_transport": round(per_person, 2),
         "estimated_travel_time_hours": travel_time_hours,
+        "is_local_trip": False,
     }
 
 
@@ -396,39 +447,60 @@ def compute_comprehensive_budget(
     travel_mode,
     accommodation_pref,
     total_budget=None,
+    max_spending_per_person=None,
 ):
     """
     Compute structured, itemized cost estimate for a destination.
-    Uses verified local rates and transparent formulas.
+    Uses verified local rates, transparent formulas, and handles local 0 km trips accurately.
+    Supports total budget as well as max spending per person constraints.
     """
-    origin_lat, origin_lng = get_origin_coordinates(start_location)
-    dest_lat = destination_dict["latitude"]
-    dest_lng = destination_dict["longitude"]
-    one_way_km = haversine_distance_km(origin_lat, origin_lng, dest_lat, dest_lng)
+    clean_start = (start_location or "").strip().lower()
+    clean_dest = destination_dict["name"].strip().lower()
+
+    if total_budget is None and max_spending_per_person is not None:
+        total_budget = float(max_spending_per_person) * num_travelers
+
+    # Exact same city check: if starting point equals destination, distance is strictly 0.0
+    if clean_start == clean_dest or (clean_start in clean_dest and len(clean_start) > 3):
+        one_way_km = 0.0
+    else:
+        origin_lat, origin_lng = get_origin_coordinates(start_location)
+        dest_lat = destination_dict["latitude"]
+        dest_lng = destination_dict["longitude"]
+        one_way_km = haversine_distance_km(origin_lat, origin_lng, dest_lat, dest_lng)
 
     transport = estimate_transport_cost(one_way_km, travel_mode, num_travelers)
     tier = (accommodation_pref or "Standard").strip().lower()
     rates = destination_dict["daily_rates"].get(tier, destination_dict["daily_rates"]["standard"])
 
-    # Rooms calculation (assumes 2 travelers per room, ceil)
-    rooms_needed = math.ceil(num_travelers / 2)
-    nights = max(num_days - 1, 1)
-    accommodation_cost = rates["accommodation"] * rooms_needed * nights
+    # Rooms calculation (assumes 2 travelers per double-occupancy room, ceil)
+    # For same-city 1-day trip, accommodation is 0 (stay at own home)
+    # For 1-day trip to another destination (same-day return), accommodation is also 0
+    is_local = (one_way_km <= 0.5)
+    if num_days == 1:
+        rooms_needed = 0
+        nights = 0
+        accommodation_cost = 0.0
+    else:
+        rooms_needed = math.ceil(num_travelers / 2)
+        nights = max(num_days - 1, 1 if not is_local else 0)
+        accommodation_cost = round(rates["accommodation"] * rooms_needed * nights, 2)
 
     # Food cost (per person * days)
-    food_cost = rates["food"] * num_travelers * num_days
+    food_cost = round(rates["food"] * num_travelers * num_days, 2)
 
-    # Local transport (auto / taxi / scooters)
-    local_transport_cost = rates["local_transit"] * num_travelers * num_days
+    # Local in-city transport (auto / e-rickshaw / city taxi / scooters)
+    local_transport_cost = round(rates["local_transit"] * num_travelers * num_days, 2)
 
-    # Sightseeing & entry fees
-    sightseeing_cost = 250 * num_travelers * num_days
+    # Sightseeing & entry fees (ticket passes, monument entry)
+    sightseeing_cost = round(150 * num_travelers * num_days, 2)
 
-    # Adventure & activities
-    activity_cost = rates["activities"] * num_travelers * max(num_days - 1, 1)
+    # Adventure & activities (rafting, treks, sports)
+    act_days = 1 if num_days == 1 else max(num_days - 1, 1)
+    activity_cost = round(rates.get("activities", 250) * num_travelers * act_days, 2)
 
-    # Shopping & miscellaneous
-    shopping_cost = 300 * num_travelers * num_days
+    # Miscellaneous expenses (shopping, snacks, local guides)
+    misc_cost = round(150 * num_travelers * num_days, 2)
 
     subtotal = (
         transport["total_transport_cost"]
@@ -437,28 +509,114 @@ def compute_comprehensive_budget(
         + local_transport_cost
         + sightseeing_cost
         + activity_cost
-        + shopping_cost
+        + misc_cost
     )
 
-    # 10% mandatory Emergency Reserve
-    emergency_reserve = round(subtotal * 0.10, 2)
+    # Mandatory 8% Emergency Reserve Buffer
+    emergency_reserve = round(subtotal * 0.08, 2)
     total_estimated = round(subtotal + emergency_reserve, 2)
     per_person = round(total_estimated / num_travelers, 2)
 
+    # 5 Key Separate Categories as required:
+    # 1. Transportation
+    # 2. Accommodation
+    # 3. Food
+    # 4. Activities and sightseeing
+    # 5. Miscellaneous expenses
     categories = [
-        {"category": "transportation", "name": "Transportation", "allocated": transport["total_transport_cost"]},
-        {"category": "accommodation", "name": "Accommodation", "allocated": accommodation_cost},
-        {"category": "food", "name": "Food & Dining", "allocated": food_cost},
-        {"category": "local_transport", "name": "Local Transit", "allocated": local_transport_cost},
-        {"category": "sightseeing", "name": "Sightseeing", "allocated": sightseeing_cost},
-        {"category": "activities", "name": "Activities & Sports", "allocated": activity_cost},
-        {"category": "shopping", "name": "Shopping & Souvenirs", "allocated": shopping_cost},
-        {"category": "emergency_reserve", "name": "Emergency Reserve (10%)", "allocated": emergency_reserve},
+        {
+            "category": "transportation",
+            "name": "Transportation (Intercity)",
+            "allocated": transport["total_transport_cost"],
+            "description": f"{transport['travel_mode']} round-trip transit ({transport['roundtrip_distance_km']} km total)",
+        },
+        {
+            "category": "accommodation",
+            "name": "Accommodation",
+            "allocated": accommodation_cost,
+            "description": f"{rooms_needed} room(s) for {nights} night(s) at {tier.capitalize()} tier",
+        },
+        {
+            "category": "food",
+            "name": "Food & Dining",
+            "allocated": food_cost,
+            "description": f"Daily meals for {num_travelers} traveler(s) across {num_days} day(s)",
+        },
+        {
+            "category": "activities",
+            "name": "Activities & Sightseeing",
+            "allocated": round(sightseeing_cost + activity_cost, 2),
+            "description": f"Attraction tickets, heritage entry & regional activities",
+        },
+        {
+            "category": "miscellaneous",
+            "name": "Miscellaneous & Local Transit",
+            "allocated": round(local_transport_cost + misc_cost + emergency_reserve, 2),
+            "description": f"In-city local transport, incidental expenses & 8% emergency buffer",
+        },
     ]
 
     budget_total = float(total_budget or 0)
     remaining_budget = round(budget_total - total_estimated, 2) if budget_total > 0 else 0.0
     utilization_pct = round((total_estimated / budget_total) * 100, 1) if budget_total > 0 else 100.0
+
+    # Strict budget constraint evaluation
+    is_within_budget = (budget_total == 0 or total_estimated <= budget_total)
+    if budget_total > 0:
+        if total_estimated <= budget_total * 0.90:
+            budget_status = "within_budget"
+            budget_status_label = "Within Budget"
+        elif total_estimated <= budget_total:
+            budget_status = "near_budget"
+            budget_status_label = "Near Budget Limit"
+        else:
+            budget_status = "over_budget"
+            budget_status_label = "Over Budget"
+    else:
+        budget_status = "within_budget"
+        budget_status_label = "Budget Open"
+
+    over_budget_amount = round(max(total_estimated - budget_total, 0.0), 2) if budget_total > 0 else 0.0
+
+    # Budget optimization suggestions if over budget
+    optimization = None
+    if not is_within_budget and budget_total > 0:
+        # Calculate minimum budget required for this destination at budget tier with train/bus
+        budget_tier_rates = destination_dict["daily_rates"]["budget"]
+        min_accom = round(budget_tier_rates["accommodation"] * rooms_needed * nights, 2) if nights > 0 else 0.0
+        min_food = round(budget_tier_rates["food"] * num_travelers * num_days, 2)
+        min_transport = estimate_transport_cost(one_way_km, "Train" if one_way_km > 0 else travel_mode, num_travelers)["total_transport_cost"]
+        min_local = round(budget_tier_rates["local_transit"] * num_travelers * num_days, 2)
+        min_act = round((budget_tier_rates.get("activities", 150) + 100) * num_travelers * act_days * 0.6, 2)
+        min_misc = round(100 * num_travelers * num_days, 2)
+        min_sub = min_transport + min_accom + min_food + min_local + min_act + min_misc
+        min_required = round(min_sub * 1.05, 2)
+
+        accom_savings = round(max(accommodation_cost - min_accom, 0.0), 2)
+        transport_savings = round(max(transport["total_transport_cost"] - min_transport, 0.0), 2)
+        activity_savings = round(max((sightseeing_cost + activity_cost) - min_act, 0.0), 2)
+
+        suggestions = []
+        if transport_savings > 200:
+            suggestions.append(f"Switch travel mode to Train/Bus to save ~₹{transport_savings:,.0f}.")
+        if accom_savings > 300:
+            suggestions.append(f"Choose Budget accommodation (hostels/homestays) to save ~₹{accom_savings:,.0f}.")
+        if activity_savings > 200:
+            suggestions.append(f"Trim optional adventure activities to save ~₹{activity_savings:,.0f}.")
+
+        optimization = {
+            "min_budget_required": min_required,
+            "min_per_person_required": round(min_required / num_travelers, 2),
+            "over_budget_amount": over_budget_amount,
+            "suggestions": suggestions,
+            "transport_suggestion": suggestions[0] if suggestions else None,
+            "lodging_suggestion": suggestions[1] if len(suggestions) > 1 else None,
+            "activity_suggestion": suggestions[2] if len(suggestions) > 2 else None,
+            "accom_savings": accom_savings,
+            "transport_savings": transport_savings,
+            "activity_savings": activity_savings,
+            "cheaper_destinations": [],
+        }
 
     return {
         "destination_name": destination_dict["name"],
@@ -470,11 +628,25 @@ def compute_comprehensive_budget(
         "total_budget": budget_total,
         "remaining_budget": remaining_budget,
         "budget_utilization_pct": utilization_pct,
-        "is_within_budget": budget_total == 0 or total_estimated <= budget_total,
+        "is_within_budget": is_within_budget,
+        "budget_status": budget_status,
+        "budget_status_label": budget_status_label,
+        "over_budget_amount": over_budget_amount,
+        "optimization": optimization,
         "categories": categories,
+        "category_breakdown": {c["category"]: c["allocated"] for c in categories},
+        "accommodation_details": {
+            "rooms_needed": rooms_needed,
+            "nights": nights,
+            "cost": accommodation_cost,
+        },
         "transport_summary": transport,
+        "transport_cost": transport,
+        "num_travelers": num_travelers,
+        "num_days": num_days,
         "rooms_needed": rooms_needed,
         "nights": nights,
+        "is_local_trip": is_local,
     }
 
 
@@ -523,20 +695,19 @@ def recommend_destinations(
         elif any(travel_pref_clean.lower() in sub.lower() for sub in d.get("sub_categories", [])):
             pref_match = 30
 
-        # Affordability score
+        # Affordability score (Strict budget constraint adherence)
         affordability_score = 0
         if budget_limit > 0:
             ratio = calc["total_estimated_cost"] / budget_limit
-            if ratio <= 0.90:
-                affordability_score = 45  # comfortably under budget
-            elif ratio <= 1.10:
-                affordability_score = 40  # perfectly fit
-            elif ratio <= 1.30:
-                affordability_score = 30  # reasonably close
-            elif ratio <= 1.60:
-                affordability_score = 20  # stretch budget
+            if ratio <= 0.80:
+                affordability_score = 50  # comfortably under budget
+            elif ratio <= 0.95:
+                affordability_score = 45  # fits budget comfortably
+            elif ratio <= 1.00:
+                affordability_score = 40  # exactly at limit
             else:
-                affordability_score = 10  # well over budget
+                # Strictly over budget - receives 0 affordability points
+                affordability_score = 0
         else:
             affordability_score = 40
 
@@ -550,18 +721,25 @@ def recommend_destinations(
             dist_score = 10
 
         total_score = min(pref_match + affordability_score + dist_score, 100)
+        # If over budget, cap maximum score so it never appears as a suitable top choice
+        if not calc["is_within_budget"]:
+            total_score = min(total_score, 45)
 
         # Generate human-readable explanation
         reasons = []
         if calc["is_within_budget"]:
             reasons.append(f"Fits within your ₹{budget_limit:,.0f} budget at ₹{calc['total_estimated_cost']:,.0f} total (₹{calc['per_person_cost']:,.0f}/person).")
         else:
-            reasons.append(f"Estimated at ₹{calc['total_estimated_cost']:,.0f} (₹{calc['per_person_cost']:,.0f}/person), slightly above target.")
+            over_amt = calc["over_budget_amount"]
+            reasons.append(f"Over budget by ₹{over_amt:,.0f} (Estimated at ₹{calc['total_estimated_cost']:,.0f} total, exceeding your ₹{budget_limit:,.0f} limit).")
 
         if pref_match >= 25:
-            reasons.append(f"Excellent match for your '{travel_pref_clean}' preference.")
+            reasons.append(f"Matches your '{travel_pref_clean}' preference.")
 
-        reasons.append(f"Travel distance is ~{calc['distance_km']} km via {travel_mode.capitalize()} ({calc['travel_time_hours']} hrs one-way).")
+        if calc["distance_km"] == 0:
+            reasons.append(f"Local trip within {d['name']} (0 km transit).")
+        else:
+            reasons.append(f"Travel distance is ~{calc['distance_km']} km via {travel_mode.capitalize()} ({calc['travel_time_hours']} hrs one-way).")
 
         explanation = " ".join(reasons)
 
@@ -575,26 +753,28 @@ def recommend_destinations(
 
     # If user provided a specific destination query not in catalog, synthesize a custom destination
     if query_clean and not ranked_options:
+        # Check if coordinates can be resolved from origin catalog
+        custom_lat, custom_lng = get_origin_coordinates(query_clean)
         custom_d = {
             "id": query_clean.replace(" ", "_"),
             "name": query_clean.title(),
             "state_country": "India",
             "category": travel_pref_clean,
             "sub_categories": [travel_pref_clean, "Nature"],
-            "latitude": 28.6139,
-            "longitude": 77.2090,
+            "latitude": custom_lat,
+            "longitude": custom_lng,
             "description": f"Tailored travel plan to {query_clean.title()} based on regional baselines.",
             "best_time_to_visit": "October to March",
             "ideal_days": num_days,
             "daily_rates": {
-                "budget": {"accommodation": 1200, "food": 500, "local_transit": 300, "activities": 400},
-                "standard": {"accommodation": 2800, "food": 950, "local_transit": 600, "activities": 800},
-                "premium": {"accommodation": 6500, "food": 2000, "local_transit": 1200, "activities": 1800},
+                "budget": {"accommodation": 1000, "food": 450, "local_transit": 250, "activities": 300},
+                "standard": {"accommodation": 2400, "food": 850, "local_transit": 500, "activities": 600},
+                "premium": {"accommodation": 6000, "food": 1800, "local_transit": 1100, "activities": 1500},
             },
             "popular_attractions": [
-                {"name": f"Highlights & Heritage of {query_clean.title()}", "lat": 28.6139, "lng": 77.2090, "fee": 100, "slot": "morning"},
-                {"name": "Local Cultural & Bazaar Walk", "lat": 28.6139, "lng": 77.2090, "fee": 0, "slot": "afternoon"},
-                {"name": "Evening Sunset Point & Cafes", "lat": 28.6139, "lng": 77.2090, "fee": 0, "slot": "evening"},
+                {"name": f"Highlights & Heritage of {query_clean.title()}", "lat": custom_lat, "lng": custom_lng, "fee": 100, "slot": "morning"},
+                {"name": "Local Cultural & Bazaar Walk", "lat": custom_lat, "lng": custom_lng, "fee": 0, "slot": "afternoon"},
+                {"name": "Evening Sunset Point & Cafes", "lat": custom_lat, "lng": custom_lng, "fee": 0, "slot": "evening"},
             ],
             "image_url": "https://images.unsplash.com/photo-1488646953014-85cb44e25828?auto=format&fit=crop&w=800&q=80",
         }
@@ -610,15 +790,28 @@ def recommend_destinations(
         ranked_options.append({
             "destination": custom_d,
             "budget_details": calc,
-            "recommendation_score": 95,
-            "recommendation_reason": f"Directly computed for your requested destination '{query_clean.title()}'.",
+            "recommendation_score": 95 if calc["is_within_budget"] else 50,
+            "recommendation_reason": (
+                f"Directly computed for your requested destination '{query_clean.title()}'. "
+                + (f"Fits within your ₹{budget_limit:,.0f} budget." if calc["is_within_budget"] else f"Exceeds your target budget by ₹{calc['over_budget_amount']:,.0f}.")
+            ),
             "is_selected": True,
         })
 
-    # Sort descending by score, then ascending by total cost
-    ranked_options.sort(key=lambda x: (-x["recommendation_score"], x["budget_details"]["total_estimated_cost"]))
+    # Sort strictly: within-budget destinations ALWAYS rank before over-budget destinations
+    ranked_options.sort(key=lambda x: (
+        not x["budget_details"]["is_within_budget"],
+        -x["recommendation_score"],
+        x["budget_details"]["total_estimated_cost"],
+    ))
 
-    # Return at least top 3 options
+    # Populate cheaper destination suggestions for over-budget items
+    within_budget_names = [r["destination"]["name"] for r in ranked_options if r["budget_details"]["is_within_budget"]]
+    for r in ranked_options:
+        if not r["budget_details"]["is_within_budget"] and r["budget_details"]["optimization"]:
+            r["budget_details"]["optimization"]["cheaper_destinations"] = within_budget_names[:3]
+
+    # Return top options
     return ranked_options[:6]
 
 
