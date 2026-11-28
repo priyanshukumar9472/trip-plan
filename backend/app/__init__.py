@@ -62,8 +62,13 @@ def create_app(config_name=None):
                     if "settlement_status" not in cols:
                         conn.execute(text("ALTER TABLE expenses ADD COLUMN settlement_status VARCHAR(30) DEFAULT 'unsettled'"))
                         conn.commit()
+                    idx_names = [r[1] for r in conn.execute(text("PRAGMA index_list(expenses)")).fetchall()]
+                    if "ix_expenses_settlement_status" not in idx_names:
+                        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_expenses_settlement_status ON expenses (settlement_status)"))
+                        conn.commit()
                 elif db.engine.dialect.name == "postgresql":
                     conn.execute(text("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS settlement_status VARCHAR(30) DEFAULT 'unsettled'"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_expenses_settlement_status ON expenses (settlement_status)"))
                     conn.commit()
         except Exception as exc:
             app.logger.warning("Database schema sync check notice: %s", exc)
