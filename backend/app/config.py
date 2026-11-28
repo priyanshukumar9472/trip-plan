@@ -15,8 +15,11 @@ class Config:
     SECRET_KEY = os.getenv("SECRET_KEY", "")
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
 
-    # Database
-    SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL", "")
+    # Database: normalize postgres:// to postgresql:// for SQLAlchemy 2.0+
+    _raw_db = os.getenv("DATABASE_URL", "").strip()
+    if _raw_db.startswith("postgres://"):
+        _raw_db = _raw_db.replace("postgres://", "postgresql://", 1)
+    SQLALCHEMY_DATABASE_URI = _raw_db
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ENGINE_OPTIONS = {
         "pool_pre_ping": True,
